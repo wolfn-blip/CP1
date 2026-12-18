@@ -8,8 +8,6 @@ This repository holds the input files for the Colab notebook `IAS36_connectivity
 | `IAS36_connectivity_agent_CP1.py` | The same code as a commented `.py` file (no API key). |
 | `reports/` | Test company documents, read by the notebook: `Corvane_Sustainability_Statement_2025.pdf`, `Corvane_Financial_Statements_2025.pdf` and the answer key `answer_key.json`. |
 | `standards/` | The guidance PDFs, unchanged from the two-question version: `IAS_36.pdf`, `IAS_8.pdf`, `IAS_16.pdf`, `IAS_37.pdf`, `IFRIC_1.pdf`, `ESMA_2023.pdf` (and `IFRS_18.pdf`, which the notebook does not read). Source: Commission Regulation (EU) 2023/1803, consolidated version; reproduction allowed within the EEA. |
-| `answer_key.md` | The answer key in readable form. |
-| `source_text/` | The text from which the two Corvane PDFs were generated. |
 
 ## The test company
 
