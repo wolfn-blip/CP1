@@ -554,7 +554,7 @@ print(example["text"][:300], "...")
 #
 # **How the standards are cut.** In these PDFs every paragraph number stands at the left margin, either on its own line ("12") or in front of the text ("27A An entity ..."). The parser reads the PDF line by line together with each line's position and font size. It drops page headers and footnotes (different font size), starts a new chunk at every paragraph number at the left margin, and keeps the last heading as the paragraph's title. A number is accepted only if it plausibly follows the previous one, so a number inside a sentence is not mistaken for a new paragraph. The result is **one chunk per numbered paragraph** with a label such as `IAS 36.12`. This is the natural unit of citation in accounting, and it lets Step 5 check every cited paragraph exactly.
 #
-# **Section tags (added in the CP1 version).** A paragraph number alone says little about what a paragraph is for: IAS 36.12 (indicators of impairment) and IAS 36.111 (indicators that an impairment loss may be *reversed*) use very similar words, and a similarity search cannot tell them apart. Every paragraph is therefore tagged with the section of the standard it belongs to, taken from the standard's own structure (e.g. IAS 36.7–17 "Identifying an asset that may be impaired", IAS 36.109–125 "Reversing an impairment loss"). The tag is added to the text that is embedded in Step 3 and shown to the agent with every search result, so both the search and the agent can see which part of the standard a paragraph comes from. The tags are generic: they describe the standard, not the test company.
+# **Section tags (added in the CP1 version).** A paragraph number alone says little about what a paragraph is for: IAS 36.12 (indicators of impairment) and IAS 36.111 (indicators that an impairment loss may be *reversed*) use very similar words, and a similarity search cannot tell them apart. Every paragraph is therefore tagged with the section of the standard it belongs to, taken from the standard's own structure (e.g. IAS 36.7–17 "Identifying an asset that may be impaired", IAS 36.109–125 "Reversing an impairment loss"). The tag is added to the text that is embedded in Step 3 and shown to the agent with every search result, so both the search and the agent can see which part of the standard a paragraph comes from. The tags are generic: they describe the standard, not the test company. Paragraphs that only read "[Deleted]" are removed, because the first CP1 run showed that such very short passages outrank real paragraphs for short queries.
 #
 # **ESMA guidance.** ESMA (the European Securities and Markets Authority) coordinates the enforcement of IFRS by national regulators and publishes what it expects issuers to disclose, for example on climate-related matters and on the consistency between financial statements and sustainability statements. It is therefore the regulator's view of "good connectivity". ESMA publications do not use the paragraph numbering of a standard, so every PDF whose name starts with `ESMA` is cut **page by page into passages of at most 200 words**, following its text blocks. Page headers and footers are removed, and each passage is cited as `ESMA p.<page>`.
 # ==================================================================================================
@@ -853,6 +853,10 @@ for n, path in enumerate(esma_files, start=1):
 if not esma_files:
     print("No ESMA document found (file name starting with 'ESMA'): the agent uses the standards only.")
 
+# Paragraphs that only say "[Deleted]" carry no content, but because they are so short they can rank
+# high for short queries (e.g. "IAS 36.12"). They are removed from the guidance collection.
+ias_chunks = [c for c in ias_chunks if c["text"].strip().strip("[]. ").lower() != "deleted"]
+
 # Section tag of every guidance passage (standards and ESMA), used in Steps 3 and 4a
 for c in ias_chunks:
     c["section"] = section_tag(c)
@@ -962,6 +966,8 @@ for hit in search_guidance("indications that an asset may be impaired", k=2):
 #
 # **Coverage rule.** The review question names the type of financial-statement note it concerns (the impairment note). The agent is told to search it, and Step 4b refuses a final answer until a financial search result from that note type has been seen. A note type is recognised by generic accounting terms (e.g. "impairment", "recoverable amount"), never by anything specific to the test company.
 #
+# **Sustainability coverage rule (added after the first CP1 run).** In the first live CP1 run the agent searched the sustainability statement only once, found the one matter that the statement itself links to the impairment note (the good link), and stopped after five steps, accepting the financial statements' "no indicators" statement for the other assets. The review question names three kinds of climate matter (physical events, regulatory and market changes, transition decisions). The agent must now run a separate sustainability search for each of them before it may finish; a search counts for a topic when its query contains one of the topic's generic words (e.g. "storm", "drought" or "physical" for physical events), and one search counts for at most one topic, so a single query that lists all three does not replace three focused searches. Two prompt rules were added at the same time: a "no indicators" statement is not evidence of good connectivity unless it agrees with the sustainability facts for the same asset, and every asset linked to a climate matter must be checked. These changes are generic and the answer key was not changed; they must be disclosed as a design iteration.
+#
 # **Instructions (system prompt).** The prompt defines the agent's role, its two tools, a four-step working method and a strict output format:
 #
 # * **Working method:** search the sustainability statement for climate facts, search the financial statements for the treatment of the same matter, search the guidance for the applicable requirement, then compare. This mirrors how a human connectivity review is done.
@@ -984,8 +990,24 @@ CHECKPOINTS = [
     {"id": "CP1", "question": "Impairment indicators: do events, decisions or climate risks described in the sustainability "
                               "reporting (for example closure or phase-out decisions, new regulation, physical climate events) "
                               "appear in the impairment indicator assessment in the financial statements?",
-     "coverage": ["impairment"]},
+     "coverage": ["impairment"],
+     # Sustainability coverage (added after the first CP1 run): the three kinds of climate matter named in the
+     # question, each of which must have been the subject of its own sustainability search before finishing
+     "sustainability_coverage": ["physical climate events", "regulatory and market changes", "transition plan decisions"]},
 ]
+
+# ---------------------------------------------------------------------------------------------
+# Sustainability coverage rule (added after the first CP1 run, in which the agent searched the sustainability
+# statement only once and stopped after the first matter it found). A topic counts as searched when the
+# agent has run a sustainability search whose QUERY contains one of the topic's words. Using the query
+# (not the results) makes the agent search each kind of matter separately. The words are generic climate
+# terms, the same for any company.
+# ---------------------------------------------------------------------------------------------
+SUSTAINABILITY_TOPICS = {
+    "physical climate events": ["physical", "storm", "flood", "drought", "heat", "weather", "wildfire", "temperature", "water"],
+    "regulatory and market changes": ["regulat", "legislat", "law", "rule", "policy", "carbon price", "market"],
+    "transition plan decisions": ["transition plan", "closure", "close", "phase", "cease", "retire", "decommission", "shut"],
+}
 
 # ---------------------------------------------------------------------------------------------
 # Coverage rule: the kinds of notes in the financial statements that must have been searched before
@@ -1055,6 +1077,11 @@ Rules:
 - Use "partial" when the link exists but is incomplete or unexplained.
 - Keep uncertainty visible: say what extra evidence would be needed.
 - Only report findings that answer the current review question.
+- A statement in the financial statements that there are no indicators of impairment, or that an event was temporary,
+  is NOT by itself evidence of good connectivity. Compare it with the facts in the sustainability reporting for the same
+  asset: if the sustainability reporting describes a lasting or significant effect, report a gap.
+- Check EVERY asset that the sustainability reporting links to a climate event, a regulatory or market change or a
+  transition decision, not only the first one you find. Report one finding per asset.
 
 Citing the guidance:
 - Map of IAS 36: indicators of impairment are in IAS 36.7-17 (IAS 36.9: assess indicators at each reporting date and
@@ -1076,7 +1103,11 @@ def build_agent_prompt(checkpoint, history, last_step=False):
     prompt = AGENT_INSTRUCTIONS + f"\n\nCOMPANY: {COMPANY}, reporting year {YEAR}\n"
     prompt += f"REVIEW QUESTION ({checkpoint['id']}): {checkpoint['question']}\n"
     # Coverage rule: tell the agent which kinds of financial-statement notes it must search before finishing
-    prompt += f"Before finishing, search the financial statements for these note types: {', '.join(checkpoint.get('coverage', []))}.\n\n"
+    prompt += f"Before finishing, search the financial statements for these note types: {', '.join(checkpoint.get('coverage', []))}.\n"
+    if checkpoint.get("sustainability_coverage"):
+        prompt += ("Before finishing, run a separate sustainability search for each of these topics: "
+                   f"{', '.join(checkpoint['sustainability_coverage'])}.\n")
+    prompt += "\n"
     for turn in history:                       # earlier actions and their results ("observations")
         prompt += turn + "\n"
     if last_step:                              # on the last allowed step the agent must finish
@@ -1130,6 +1161,7 @@ print(f"{len(CHECKPOINTS)} review question defined ({', '.join(cp['id'] for cp i
 #
 # * **Evidence before conclusions:** a final answer is refused until the agent has searched the sustainability part, the financial part *and* the guidance. This prevents answers from the model's general knowledge.
 # * **Error handling:** invalid JSON or an unknown tool name is reported back to the model as an observation instead of stopping the program, so the model can correct itself.
+# * **Coverage of the sustainability topics (CP1 revision):** a final answer is refused until the agent has run a separate sustainability search for each of the three kinds of climate matter named in the review question (Step 4a).
 # * **Coverage of the relevant notes:** a final answer is also refused until financial search results from every note type of the review question (Step 4a) have been seen, so the agent cannot stop after the first matching note.
 # * **Step limit:** at most 10 steps for the review question (8 in the two-question version: CP1 alone has to cover several assets, and only one question is run); on the last step the agent is told to finish. This bounds run time and API cost.
 # * **Audit trail:** every thought, action and result is printed and logged, so a human can follow and verify the agent's path.
@@ -1151,6 +1183,8 @@ def run_agent(checkpoint, verbose=True):
     retrieved_ias = set()     # guidance labels the agent has actually seen in search results
     covered = set()           # note types (NOTE_TYPES, Step 4a) seen in financial search results
     required = set(checkpoint.get("coverage", []))   # note types this review question requires
+    sr_required = set(checkpoint.get("sustainability_coverage", []))   # sustainability topics to be searched
+    sr_covered = set()        # sustainability topics already searched (from the agent's queries)
     log = []                  # structured record of every step (for the audit trail)
     if verbose:
         print(f"\n{'=' * 100}\n{checkpoint['id']}: {checkpoint['question']}\n{'=' * 100}")
@@ -1179,18 +1213,24 @@ def run_agent(checkpoint, verbose=True):
             missing = {"sustainability", "financial", "guidance"} - searched
             # Coverage rule: note types of the financial statements that the agent has not seen yet
             missing_notes = required - covered
+            # Sustainability coverage rule: topics not yet searched in the sustainability reporting
+            missing_topics = sr_required - sr_covered
             # Guardrail: no final answer before both report parts, the guidance and all required note types were searched
-            if (missing or missing_notes) and step < MAX_ITERATIONS:
+            if (missing or missing_notes or missing_topics) and step < MAX_ITERATIONS:
                 parts = []
                 if missing:
                     parts.append(f"You have not searched: {', '.join(sorted(missing))}.")
                 if missing_notes:
                     parts.append("You have not yet seen these note types in the financial statements: "
                                  f"{', '.join(sorted(missing_notes))}. Search the financial statements for them.")
+                if missing_topics:
+                    parts.append("You have not yet run a sustainability search for these topics: "
+                                 f"{', '.join(sorted(missing_topics))}. Search the sustainability reporting for each of them, "
+                                 "then check the assets you find in the financial statements.")
                 note = ("OBSERVATION: you cannot finish yet. " + " ".join(parts) +
                         " Search first so that your findings are based on evidence.")
                 if verbose:
-                    print(f"Step {step}: final answer refused, still missing searches: {sorted(missing | missing_notes)}")
+                    print(f"Step {step}: final answer refused, still missing searches: {sorted(missing | missing_notes | missing_topics)}")
                 # Show the agent its refused answer (shortened) and the reason, then continue with the next step
                 history.append(f"YOUR RESPONSE: {json.dumps(parsed)[:500]}")
                 history.append(note)
@@ -1223,6 +1263,15 @@ def run_agent(checkpoint, verbose=True):
                     searched.add("guidance")
                     retrieved_ias.update(r["paragraph"] for r in results)   # remember every label shown to the agent
                 else:
+                    # Sustainability coverage rule: which topics does this sustainability search address?
+                    if str(action_input.get("doc", "any")).lower() in ("sustainability", "any"):
+                        query = str(action_input.get("query", "")).lower()
+                        # One search counts for at most ONE new topic, so a query that lists every topic at once
+                        # (e.g. "physical events, regulation, closures") does not replace three focused searches
+                        for topic, words in SUSTAINABILITY_TOPICS.items():
+                            if topic not in sr_covered and any(w in query for w in words):
+                                sr_covered.add(topic)
+                                break
                     # Record which part(s) of the reporting the agent has now seen
                     for r in results:
                         if r["part"] in ("sustainability", "mixed"):
